@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Flappy Dick vs Ass Pipes</title>
+<style>
+  body {
+    margin: 0;
+    height: 100vh;
+    background: #ff99cc;
+    overflow: hidden;
+    font-family: Arial, Helvetica, sans-serif;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+  }
+  #game-container {
+    position: relative;
+  }
+  canvas {
+    background: #ffb3d9;
+    display: block;
+    border: 6px solid #333;
+    box-shadow: 0 0 40px rgba(0,0,0,0.5);
+  }
+  #ui {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    text-align: center;
+    color: white;
+    pointer-events: none;
+  }
+  #score {
+    font-size: 75px;
+    font-weight: bold;
+    margin-top: 30px;
+    text-shadow: 4px 4px 0 #000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000;
+  }
+  #start-screen, #gameover-screen {
+    position: absolute;
+    inset: 0;
+    background: rgba(0,0,0,0.65);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    color: #fff;
+    font-size: 52px;
+    text-shadow: 3px 3px 6px #000;
+  }
+  button {
+    margin-top: 30px;
+    padding: 20px 70px;
+    font-size: 42px;
+    background: #ff4d88;
+    border: 8px solid #cc3366;
+    border-radius: 20px;
+    color: white;
+    cursor: pointer;
+    font-weight: bold;
+    pointer-events: auto;
+  }
+  button:hover {
+    background: #ff6699;
+  }
+</style>
+</head>
+<body>
+<div id="game-container">
+  <canvas id="c" width="400" height="600"></canvas>
+  <div id="ui">
+    <div id="score">0</div>
+  </div>
+  <div id="start-screen">
+    <div>Flappy Dick</div>
+    <div style="font-size:36px; margin:30px 0;">Click / SPACE to thrust</div>
+    <button onclick="startGame()">START</button>
+  </div>
+  <div id="gameover-screen" style="display:none">
+    <div>GAME OVER</div>
+    <div id="final-score" style="font-size:45px; margin:25px 0;">Score: 0</div>
+    <button onclick="resetGame()">TRY AGAIN</button>
+  </div>
+</div>
+
+<!-- Replace with your actual transparent PNG filename -->
+<img id="dick-img" src="dick.png" style="display:none;">
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const scoreElement = document.getElementById('score');
+const startScreen = document.getElementById('start-screen');
+const gameoverScreen = document.getElementById('gameover-screen');
+const finalScoreElement = document.getElementById('final-score');
+
+let bird = { x: 100, y: 250, vy: 0, gravity: 0.5625, jump: -10.5 };
+let pipes = [];
+let score = 0;
+let gameRunning = false;
+let frame = 0;
+
+let onStartScreen = true;
+let onGameOverScreen = false;
+
+const PIPE_WIDTH = 100;
+const PIPE_SPEED = 2.25;
+const GROUND = 50;
+
+// Image drawing parameters
+const DICK_SX = -40;
+const DICK_SY = -130;
+const DICK_W = 80;
+const DICK_H = 160;
+
+// Collision mask
+let points = [];
+let maskReady = false;
+const dickImg = document.getElementById('dick-img');
+
+dickImg.onload = generateMask;
+
+function generateMask() {
+  const offCanvas = document.createElement('canvas');
+  const offW = 300; const offH = 400;
+  offCanvas.width = offW; offCanvas.height = offH;
+  const offCtx = offCanvas.getContext('2d');
+  const paddingX = 150; const paddingY = 200;
+  offCtx.save();
+  offCtx.translate(paddingX, paddingY);
+  offCtx.drawImage(dickImg, DICK_SX, DICK_SY, DICK_W, DICK_H);
+  offCtx.restore();
+  const imageData = offCtx.getImageData(0, 0, offW, offH);
+  const data = imageData.data;
+  points = [];
+  for (let row = 0; row < offH; row++) {
+    for (let col = 0; col < offW; col++) {
+      const i = (row * offW + col) * 4 + 3;
+      if (data[i] > 128) {
+        points.push({ dx: col - paddingX, dy: row - paddingY });
+      }
+    }
+  }
+  maskReady = true;
+  console.log(`Mask generated: ${points.length} opaque pixels`);
+}
+
+// Controls
+function flap() {
+  if (!gameRunning) return;
+  bird.vy = bird.jump;
+}
+
+window.addEventListener('keydown', e => {
+  if (e.code === 'Space' || e.code === 'ArrowUp') {
+    e.preventDefault();
+
+    if (onStartScreen) {
+      startGame();
+    } else if (onGameOverScreen) {
+      resetGame();
+    } else if (gameRunning) {
+      flap();
+    }
+  }
+});
+
+canvas.addEventListener('click', () => {
+  if (onStartScreen) {
+    startGame();
+  } else if (onGameOverScreen) {
+    resetGame();
+  } else if (gameRunning) {
+    flap();
+  }
+});
+
+canvas.addEventListener('touchstart', e => {
+  e.preventDefault();
+  if (onStartScreen) {
+    startGame();
+  } else if (onGameOverScreen) {
+    resetGame();
+  } else if (gameRunning) {
+    flap();
+  }
+});
+
+// ──────────────────────────────────────────────────────────────
+//  Helper: draw sparse body hair
+// ──────────────────────────────────────────────────────────────
+function drawBodyHair(xLeft, yTop, width, height, density = 0.008) {
+  ctx.strokeStyle = "#3A2214";
+  ctx.lineWidth = 2.8;
+
+  const approxHairCount = Math.floor(width * height * density);
+  for (let i = 0; i < approxHairCount; i++) {
+    const px = xLeft + Math.random() * width;
+    const py = yTop + Math.random() * height;
+
+    const angle = (Math.random() - 0.3) * 0.9;
+    const len = 8 + Math.random() * 14;
+
+    const ex = px + Math.cos(angle) * len;
+    const ey = py + Math.sin(angle) * len + 3;
+
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
+
+    if (Math.random() > 0.75) {
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(px + 1, py + 1);
+      ctx.lineTo(ex + 0.8, ey + 1.5);
+      ctx.stroke();
+      ctx.lineWidth = 2.8;
+    }
+  }
+}
+
+// Game loop
+function loop() {
+  ctx.fillStyle = "#ffb3d9";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  bird.vy += bird.gravity;
+  bird.y += bird.vy;
+
+  const INITIAL_ANGLE_OFFSET = 45 * Math.PI / 180;
+  const angleDeg = Math.min(Math.max(bird.vy * 3, -30), 60);
+  const angle = angleDeg * Math.PI / 180 + INITIAL_ANGLE_OFFSET;
+  const cosA = Math.cos(angle);
+  const sinA = Math.sin(angle);
+
+  // Ground & ceiling collision
+  if (maskReady) {
+    let hitBounds = false;
+    for (let pt of points) {
+      const ry = pt.dx * sinA + pt.dy * cosA;
+      const wy = bird.y + ry;
+      if (wy < 0 || wy > canvas.height - GROUND) {
+        hitBounds = true; break;
+      }
+    }
+    if (hitBounds) { gameOver(); return; }
+  } else {
+    if (bird.y + 90 > canvas.height - GROUND || bird.y - 90 < 0) {
+      gameOver(); return;
+    }
+  }
+
+  // Draw dick
+  ctx.save();
+  ctx.translate(bird.x, bird.y);
+  ctx.rotate(angle);
+  ctx.drawImage(dickImg, DICK_SX, DICK_SY, DICK_W, DICK_H);
+  ctx.restore();
+
+  // Generate pipes
+  if (frame % 110 === 0) {
+    const currentGap = Math.max(160, 260 - Math.floor(score / 5) * 8);
+    const topHeight = 75 + Math.random() * 175;
+    pipes.push({
+      x: canvas.width,
+      top: topHeight,
+      bottom: canvas.height - topHeight - currentGap - GROUND,
+      scored: false
+    });
+  }
+
+  // ─── Update & draw pipes ────────────────────────────────────────
+  for (let i = pipes.length - 1; i >= 0; i--) {
+    let p = pipes[i];
+    p.x -= PIPE_SPEED;
+
+    const centerX = p.x + PIPE_WIDTH / 2;
+    const shadeWidth = 28;
+
+    const mainSkin   = "#E8BFA8";
+    const lightSkin  = "#F5D0C0";
+    const shadowSkin = "#D4A58A";
+    const rimSkin    = "#C89A7A";
+
+    // ── Top pipe ─────────────────────────────────────────────────
+    ctx.fillStyle = mainSkin;
+    ctx.fillRect(p.x, 0, PIPE_WIDTH, p.top);
+
+    ctx.fillStyle = shadowSkin;
+    ctx.fillRect(p.x, 0, shadeWidth, p.top);
+    ctx.fillRect(p.x + PIPE_WIDTH - shadeWidth, 0, shadeWidth, p.top);
+
+    const headRx = PIPE_WIDTH * 0.5;
+    const headRy = 50;
+    ctx.fillStyle = mainSkin;
+    ctx.beginPath();
+    ctx.ellipse(centerX, p.top, headRx, headRy, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = rimSkin;
+    ctx.lineWidth = 18;
+    ctx.beginPath();
+    ctx.ellipse(centerX, p.top, headRx, headRy, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = lightSkin;
+    ctx.beginPath();
+    ctx.ellipse(centerX - 12, p.top - 9, PIPE_WIDTH * 0.36, 36, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = shadowSkin;
+    ctx.beginPath();
+    ctx.ellipse(centerX + 15, p.top + 12, PIPE_WIDTH * 0.38, 40, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rim hair (top)
+    ctx.strokeStyle = "#3A2214";
+    ctx.lineWidth = 3;
+    for (let a = 0; a < Math.PI * 2; a += Math.PI / 12) {
+      const hairLength = 12 + Math.random() * 18;
+      const hairAngle = a + (Math.random() - 0.5) * 0.6;
+      const startX = centerX + Math.cos(hairAngle) * headRx * 0.9;
+      const startY = p.top + Math.sin(hairAngle) * headRy * 0.9;
+      const endX = startX + Math.cos(hairAngle + 0.4) * hairLength;
+      const endY = startY + Math.sin(hairAngle + 0.4) * hairLength;
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      ctx.lineTo(endX, endY);
+      ctx.stroke();
+    }
+
+    // Body hair - top
+    drawBodyHair(p.x + 8, 0, PIPE_WIDTH - 16, p.top - headRy/2);
+
+    ctx.strokeStyle = shadowSkin;
+    ctx.lineWidth = 20;
+    ctx.beginPath();
+    ctx.moveTo(centerX, 0);
+    ctx.lineTo(centerX, p.top - 35);
+    ctx.stroke();
+
+    // ── Bottom pipe ──────────────────────────────────────────────
+    const bottomY = canvas.height - p.bottom - GROUND;
+
+    ctx.fillStyle = mainSkin;
+    ctx.fillRect(p.x, bottomY, PIPE_WIDTH, p.bottom);
+
+    ctx.fillStyle = shadowSkin;
+    ctx.fillRect(p.x, bottomY, shadeWidth, p.bottom);
+    ctx.fillRect(p.x + PIPE_WIDTH - shadeWidth, bottomY, shadeWidth, p.bottom);
+
+    ctx.fillStyle = mainSkin;
+    ctx.beginPath();
+    ctx.ellipse(centerX, bottomY, headRx, headRy, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = rimSkin;
+    ctx.lineWidth = 18;
+    ctx.beginPath();
+    ctx.ellipse(centerX, bottomY, headRx, headRy, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = lightSkin;
+    ctx.beginPath();
+    ctx.ellipse(centerX - 12, bottomY - 9, PIPE_WIDTH * 0.36, 36, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = shadowSkin;
+    ctx.beginPath();
+    ctx.ellipse(centerX + 15, bottomY + 12, PIPE_WIDTH * 0.38, 40, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rim hair (bottom) - more natural downward
+    ctx.strokeStyle = "#3A2214";
+    ctx.lineWidth = 3.5;
+
+    const hairAngles = [];
+    for (let a = Math.PI * 0.2; a < Math.PI * 1.8; a += Math.PI / 14) hairAngles.push(a);
+    for (let a = Math.PI * 0.7; a < Math.PI * 1.3; a += Math.PI / 22) hairAngles.push(a);
+
+    for (let a of hairAngles) {
+      const baseLength = 14 + Math.random() * 22;
+      const curve = 0.5 + Math.random() * 0.7;
+      const dir = (a > Math.PI * 0.4 && a < Math.PI * 1.6) ? 1 : 0.6;
+      const hairLength = baseLength * dir;
+      const hairAngle = a + (Math.random() - 0.5) * 0.5;
+
+      const startRadius = headRx * (0.88 + Math.random() * 0.12);
+      const startX = centerX + Math.cos(hairAngle) * startRadius;
+      const startY = bottomY + Math.sin(hairAngle) * headRy * 0.92;
+
+      const endAngle = hairAngle + curve * (Math.random() > 0.5 ? 1 : -1);
+      const endX = startX + Math.cos(endAngle) * hairLength * 0.7;
+      const endY = startY + Math.sin(endAngle) * hairLength * 1.1 + 8;
+
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      ctx.lineTo(endX, endY);
+      ctx.stroke();
+
+      if (Math.random() > 0.6) {
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(startX + 1.5, startY + 1);
+        ctx.lineTo(endX + 1, endY + 2);
+        ctx.stroke();
+        ctx.lineWidth = 3.5;
+      }
+    }
+
+    // Body hair - bottom
+    drawBodyHair(p.x + 8, bottomY + headRy/2, PIPE_WIDTH - 16, p.bottom - headRy/2);
+
+    ctx.strokeStyle = shadowSkin;
+    ctx.lineWidth = 20;
+    ctx.beginPath();
+    ctx.moveTo(centerX, bottomY + 35);
+    ctx.lineTo(centerX, canvas.height - GROUND);
+    ctx.stroke();
+
+    // Scoring
+    if (!p.scored && p.x + PIPE_WIDTH < bird.x) {
+      score++;
+      scoreElement.textContent = score;
+      p.scored = true;
+    }
+
+    // Collision
+    if (maskReady) {
+      let hitPipe = false;
+      for (let pt of points) {
+        const rx = pt.dx * cosA - pt.dy * sinA;
+        const ry = pt.dx * sinA + pt.dy * cosA;
+        const wx = bird.x + rx;
+        const wy = bird.y + ry;
+        if (wx > p.x && wx < p.x + PIPE_WIDTH &&
+            (wy < p.top || wy > canvas.height - p.bottom - GROUND)) {
+          hitPipe = true; break;
+        }
+      }
+      if (hitPipe) { gameOver(); return; }
+    } else {
+      const dickLeft = bird.x - 40, dickRight = bird.x + 40;
+      const dickTop = bird.y - 90, dickBottom = bird.y + 90;
+      if (dickRight > p.x && dickLeft < p.x + PIPE_WIDTH &&
+          (dickBottom > canvas.height - p.bottom - GROUND || dickTop < p.top)) {
+        gameOver(); return;
+      }
+    }
+
+    if (p.x + PIPE_WIDTH < -20) pipes.splice(i, 1);
+  }
+
+  // Ground
+  ctx.fillStyle = "#ffe6f2";
+  ctx.fillRect(0, canvas.height - GROUND, canvas.width, GROUND);
+  ctx.fillStyle = "#ffccdd";
+  ctx.fillRect(0, canvas.height - GROUND - 6, canvas.width, 12);
+
+  frame++;
+  if (gameRunning) requestAnimationFrame(loop);
+}
+
+function startGame() {
+  startScreen.style.display = "none";
+  onStartScreen = false;
+  onGameOverScreen = false;
+
+  if (!maskReady && dickImg.complete) generateMask();
+  gameRunning = true;
+  loop();
+}
+
+function gameOver() {
+  gameRunning = false;
+  finalScoreElement.textContent = "Score: " + score;
+  gameoverScreen.style.display = "flex";
+  onGameOverScreen = true;
+}
+
+function resetGame() {
+  bird.y = 250;
+  bird.vy = 0;
+  pipes = [];
+  score = 0;
+  frame = 0;
+  scoreElement.textContent = "0";
+
+  gameoverScreen.style.display = "none";
+  onGameOverScreen = false;
+  onStartScreen = false;
+
+  gameRunning = true;
+  loop();
+}
+</script>
+</body>
+</html>
